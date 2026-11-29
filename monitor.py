@@ -1,5 +1,6 @@
 import json
 import os
+import re
 import time
 import requests
 from bs4 import BeautifulSoup
@@ -55,11 +56,44 @@ def send_discord(platform, title, price_str, link):
     time.sleep(0.5)
 
 
+def parse_price(text):
+    if not text:
+        return None
+    text = str(text)
+    if "나눔" in text:
+        return 0
+    # '15만원', '15.5만원', '15만 5,000원' 형태 처리
+    m_man = re.search(r"(\d+(?:\.\d+)?)\s*만(?:\s*(\d[\d,]*))?\s*원?", text)
+    if m_man:
+        total = int(float(m_man.group(1)) * 10000)
+        if m_man.group(2):
+            total += int(m_man.group(2).replace(",", ""))
+        return total
+    # '150,000원', '150,000 원' 형태 처리
+    m_won = re.search(r"(\d[\d,]*)\s*원", text)
+    if m_won:
+        return int(m_won.group(1).replace(",", ""))
+    # '150,000'처럼 콤마가 포함된 순수 가격 숫자만 있는 경우
+    m_comma = re.search(r"\b(\d{1,3}(?:,\d{3})+)\b", text)
+    if m_comma:
+        return int(m_comma.group(1).replace(",", ""))
+    return None
+
+
 def is_valid_item(title, price):
+    # 1. 제목에 키워드 중 하나라도 포함되어 있는지 확인 (띄어쓰기·대소문자 무시)
+    normalized_title = title.replace(" ", "").lower()
+    if not any(kw.replace(" ", "").lower() in normalized_title for kw in KEYWORDS):
+        return False
+
+    # 2. 제외어 확인
     if EXCLUDE_WORDS and any(word in title for word in EXCLUDE_WORDS):
         return False
+
+    # 3. 가격 범위 확인
     if price is not None and not (MIN_PRICE <= price <= MAX_PRICE):
         return False
+
     return True
 
 
@@ -75,7 +109,11 @@ def fetch_bunjang(keyword):
                 continue
             pid = f"bj_{item['pid']}"
             title = item.get("name", "")
-            price = int(item.get("price", 0))
+            raw_price = item.get("price")
+            try:
+                price = int(str(raw_price).replace(",", "")) if raw_price not in (None, "") else None
+            except ValueError:
+                price = parse_price(raw_price)
             link = f"https://m.bunjang.co.kr/products/{item['pid']}"
             items.append((pid, "번개장터", title, price, link))
     return items
@@ -99,13 +137,8 @@ def fetch_daangn(keyword):
             if not text_lines:
                 continue
             title = text_lines[0]
-            price = None
-            for line in text_lines:
-                if "원" in line:
-                    digits = "".join(filter(str.isdigit, line))
-                    if digits:
-                        price = int(digits)
-                        break
+            rest_text = " ".join(text_lines[1:])
+            price = parse_price(rest_text)
             items.append((pid, "당근마켓", title, price, link))
     return items
 
@@ -120,6 +153,7 @@ def fetch_joongna(keyword):
 
     soup = BeautifulSoup(res.text, "html.parser")
 
+    # 1순위: Next.js 내장 JSON 데이터 파싱
     next_data = soup.find("script", id="__NEXT_DATA__")
     if next_data and next_data.string:
         try:
@@ -140,8 +174,11 @@ def fetch_joongna(keyword):
                         continue
                     pid = f"jn_{seq}"
                     title = p.get("title", "")
-                    price = p.get("price")
-                    price = int(price) if price is not None else None
+                    raw_price = p.get("price")
+                    try:
+                        price = int(str(raw_price).replace(",", "")) if raw_price not in (None, "") else None
+                    except ValueError:
+                        price = parse_price(raw_price)
                     link = f"https://web.joongna.com/product/{seq}"
                     items.append((pid, "중고나라", title, price, link))
             if items:
@@ -149,6 +186,7 @@ def fetch_joongna(keyword):
         except Exception:
             pass
 
+    # 2순위: HTML 링크 직접 파싱 (통합 가격 파서 적용)
     for a in soup.select('a[href*="/product/"]')[:15]:
         href = a.get("href", "")
         if not href:
@@ -159,13 +197,8 @@ def fetch_joongna(keyword):
         if not text_lines:
             continue
         title = text_lines[0]
-        price = None
-        for line in text_lines:
-            if "원" in line:
-                digits = "".join(filter(str.isdigit, line))
-                if digits:
-                    price = int(digits)
-                    break
+        rest_text = " ".join(text_lines[1:])
+        price = parse_price(rest_text)
         items.append((pid, "중고나라", title, price, link))
 
     return items
@@ -174,13 +207,11 @@ def fetch_joongna(keyword):
 def main():
     seen = load_seen()
 
-    # 5분 실행 주기 동안 1분 간격으로 총 4회 반복 (0분, 1분, 2분, 3분)
     for cycle in range(4):
         fetchers = [
             ("번개장터", fetch_bunjang),
             ("중고나라", fetch_joongna),
         ]
-        # 당근마켓은 5분마다(첫 번째 사이클에만) 조회
         if cycle == 0:
             fetchers.append(("당근마켓", fetch_daangn))
 
@@ -202,7 +233,6 @@ def main():
 
         save_seen(seen)
 
-        # 마지막 사이클이 아니면 60초 대기 후 번개장터·중고나라만 재조회
         if cycle < 3:
             time.sleep(60)
 
