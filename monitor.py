@@ -126,7 +126,8 @@ def fetch_daangn(keyword):
     items = []
 
     if res.status_code == 200:
-        soup = BeautifulSoup(res.text, "html.parser")
+        res.encoding = "utf-8"
+        soup = BeautifulSoup(res.content, "html.parser")
         for a in soup.select('a[href*="/kr/buy-sell/"]')[:15]:
             href = a.get("href", "")
             if not href or "search=" in href:
