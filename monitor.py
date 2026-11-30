@@ -10,7 +10,7 @@ KEYWORDS = ["현대컴보이", "슈퍼컴보이", "컴보이","겜보이","알�
 EXCLUDE_WORDS = []                              # 제외할 단어 없음
 MIN_PRICE = 0                                   # 최소 가격 (원)
 MAX_PRICE = 300000                              # 최대 가격 (30만 원)
-DAANGN_REGIONS = ["서울", "대전", "청주"]         # 당근마켓 지역 목록
+DAANGN_REGIONS = ["서울", "대전", "청주","인천","세종","천안","광주","수원","부산"]         # 당근마켓 지역 목록
 # =====================================================
 
 DISCORD_WEBHOOK_URL = os.environ["DISCORD_WEBHOOK_URL"]
