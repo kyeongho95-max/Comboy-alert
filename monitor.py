@@ -10,7 +10,7 @@ KEYWORDS = ["현대컴보이", "슈퍼컴보이", "컴보이", "겜보이","알�
 EXCLUDE_WORDS = []                              # 제외할 단어 없음
 MIN_PRICE = 0                                   # 최소 가격 (원)
 MAX_PRICE = 300000                              # 최대 가격 (30만 원)
-DAANGN_REGION = "서울"                           # 당근마켓 지역
+DAANGN_REGIONS = ["서울", "대전", "청주"]  # 당근마켓 지역 목록                     
 # =====================================================
 
 DISCORD_WEBHOOK_URL = os.environ["DISCORD_WEBHOOK_URL"]
@@ -120,27 +120,29 @@ def fetch_bunjang(keyword):
 
 
 def fetch_daangn(keyword):
-    query = f"{DAANGN_REGION} {keyword}".strip()
-    url = f"https://www.daangn.com/kr/buy-sell/?search={requests.utils.quote(query)}"
-    res = requests.get(url, headers=HEADERS, timeout=10)
     items = []
+    for region in DAANGN_REGIONS:
+        query = f"{region} {keyword}".strip()
+        url = f"https://www.daangn.com/kr/buy-sell/?search={requests.utils.quote(query)}"
+        res = requests.get(url, headers=HEADERS, timeout=10)
 
-    if res.status_code == 200:
-        res.encoding = "utf-8"
-        soup = BeautifulSoup(res.content, "html.parser")
-        for a in soup.select('a[href*="/kr/buy-sell/"]')[:15]:
-            href = a.get("href", "")
-            if not href or "search=" in href:
-                continue
-            link = f"https://www.daangn.com{href}" if href.startswith("/") else href
-            pid = f"dg_{href.split('?')[0]}"
-            text_lines = [t.strip() for t in a.stripped_strings]
-            if not text_lines:
-                continue
-            title = text_lines[0]
-            rest_text = " ".join(text_lines[1:])
-            price = parse_price(rest_text)
-            items.append((pid, "당근마켓", title, price, link))
+        if res.status_code == 200:
+            res.encoding = "utf-8"
+            soup = BeautifulSoup(res.content, "html.parser")
+            for a in soup.select('a[href*="/kr/buy-sell/"]')[:15]:
+                href = a.get("href", "")
+                if not href or "search=" in href:
+                    continue
+                link = f"https://www.daangn.com{href}" if href.startswith("/") else href
+                pid = f"dg_{href.split('?')[0]}"
+                text_lines = [t.strip() for t in a.stripped_strings]
+                if not text_lines:
+                    continue
+                title = text_lines[0]
+                rest_text = " ".join(text_lines[1:])
+                price = parse_price(rest_text)
+                items.append((pid, "당근마켓", title, price, link))
+        time.sleep(0.5)
     return items
 
 
