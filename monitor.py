@@ -6,7 +6,7 @@ import requests
 from bs4 import BeautifulSoup
 
 # ================= [사용자 설정 영역] =================
-KEYWORDS = ["현대컴보이", "슈퍼컴보이", "컴보이"]  # 찾을 키워드
+KEYWORDS = ["현대컴보이", "슈퍼컴보이", "컴보이","겜보이","알라딘보이","재믹스",껨보이]  # 찾을 키워드
 EXCLUDE_WORDS = []                              # 제외할 단어 없음
 MIN_PRICE = 0                                   # 최소 가격 (원)
 MAX_PRICE = 300000                              # 최대 가격 (30만 원)
