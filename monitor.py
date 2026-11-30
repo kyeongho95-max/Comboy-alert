@@ -6,11 +6,11 @@ import requests
 from bs4 import BeautifulSoup
 
 # ================= [사용자 설정 영역] =================
-KEYWORDS = ["현대컴보이", "슈퍼컴보이", "컴보이", "겜보이","알라딘보이"]  # 찾을 키워드
+KEYWORDS = ["현대컴보이", "슈퍼컴보이", "컴보이"]  # 찾을 키워드
 EXCLUDE_WORDS = []                              # 제외할 단어 없음
 MIN_PRICE = 0                                   # 최소 가격 (원)
 MAX_PRICE = 300000                              # 최대 가격 (30만 원)
-DAANGN_REGIONS = ["서울","인천", "대전", "청주"]  # 당근마켓 지역 목록                     
+DAANGN_REGIONS = ["서울", "대전", "청주"]         # 당근마켓 지역 목록
 # =====================================================
 
 DISCORD_WEBHOOK_URL = os.environ["DISCORD_WEBHOOK_URL"]
@@ -36,23 +36,23 @@ def save_seen(seen_set):
         json.dump(list(seen_set)[-1500:], f, ensure_ascii=False)
 
 
-def send_discord(platform, title, price_str, link):
+def send_discord(platform, title, price_str, link, img_url=None):
     color_map = {
         "당근마켓": 0xFF6F0F,  # 주황
         "번개장터": 0xD80C18,  # 빨강
         "중고나라": 0x0DCC5A,  # 초록
     }
-    payload = {
-        "embeds": [
-            {
-                "title": f"[{platform}] {title}",
-                "url": link,
-                "description": f"**가격:** {price_str}",
-                "color": color_map.get(platform, 0x5865F2),
-            }
-        ]
+    embed = {
+        "title": f"[{platform}] {title}",
+        "url": link,
+        "description": f"**가격:** {price_str}",
+        "color": color_map.get(platform, 0x5865F2),
     }
-    requests.post(DISCORD_WEBHOOK_URL, json=payload, timeout=10)
+    # 사진이 너무 크게 보이면 아래 "image"를 "thumbnail"로 변경
+    if img_url and img_url.startswith("http"):
+        embed["image"] = {"url": img_url}
+
+    requests.post(DISCORD_WEBHOOK_URL, json={"embeds": [embed]}, timeout=10)
     time.sleep(0.5)
 
 
@@ -62,18 +62,15 @@ def parse_price(text):
     text = str(text)
     if "나눔" in text:
         return 0
-    # '15만원', '15.5만원', '15만 5,000원' 형태 처리
     m_man = re.search(r"(\d+(?:\.\d+)?)\s*만(?:\s*(\d[\d,]*))?\s*원?", text)
     if m_man:
         total = int(float(m_man.group(1)) * 10000)
         if m_man.group(2):
             total += int(m_man.group(2).replace(",", ""))
         return total
-    # '150,000원', '150,000 원' 형태 처리
     m_won = re.search(r"(\d[\d,]*)\s*원", text)
     if m_won:
         return int(m_won.group(1).replace(",", ""))
-    # '150,000'처럼 콤마가 포함된 순수 가격 숫자만 있는 경우
     m_comma = re.search(r"\b(\d{1,3}(?:,\d{3})+)\b", text)
     if m_comma:
         return int(m_comma.group(1).replace(",", ""))
@@ -81,19 +78,13 @@ def parse_price(text):
 
 
 def is_valid_item(title, price):
-    # 1. 제목에 키워드 중 하나라도 포함되어 있는지 확인 (띄어쓰기·대소문자 무시)
     normalized_title = title.replace(" ", "").lower()
     if not any(kw.replace(" ", "").lower() in normalized_title for kw in KEYWORDS):
         return False
-
-    # 2. 제외어 확인
     if EXCLUDE_WORDS and any(word in title for word in EXCLUDE_WORDS):
         return False
-
-    # 3. 가격 범위 확인
     if price is not None and not (MIN_PRICE <= price <= MAX_PRICE):
         return False
-
     return True
 
 
@@ -115,7 +106,8 @@ def fetch_bunjang(keyword):
             except ValueError:
                 price = parse_price(raw_price)
             link = f"https://m.bunjang.co.kr/products/{item['pid']}"
-            items.append((pid, "번개장터", title, price, link))
+            img_url = item.get("product_image")
+            items.append((pid, "번개장터", title, price, link, img_url))
     return items
 
 
@@ -141,7 +133,9 @@ def fetch_daangn(keyword):
                 title = text_lines[0]
                 rest_text = " ".join(text_lines[1:])
                 price = parse_price(rest_text)
-                items.append((pid, "당근마켓", title, price, link))
+                img_tag = a.find("img")
+                img_url = img_tag.get("src") if img_tag else None
+                items.append((pid, "당근마켓", title, price, link, img_url))
         time.sleep(0.5)
     return items
 
@@ -154,9 +148,9 @@ def fetch_joongna(keyword):
     if res.status_code != 200:
         return items
 
-    soup = BeautifulSoup(res.text, "html.parser")
+    res.encoding = "utf-8"
+    soup = BeautifulSoup(res.content, "html.parser")
 
-    # 1순위: Next.js 내장 JSON 데이터 파싱
     next_data = soup.find("script", id="__NEXT_DATA__")
     if next_data and next_data.string:
         try:
@@ -183,13 +177,13 @@ def fetch_joongna(keyword):
                     except ValueError:
                         price = parse_price(raw_price)
                     link = f"https://web.joongna.com/product/{seq}"
-                    items.append((pid, "중고나라", title, price, link))
+                    img_url = p.get("url") or p.get("imageUrl") or p.get("thumbUrl")
+                    items.append((pid, "중고나라", title, price, link, img_url))
             if items:
                 return items
         except Exception:
             pass
 
-    # 2순위: HTML 링크 직접 파싱 (통합 가격 파서 적용)
     for a in soup.select('a[href*="/product/"]')[:15]:
         href = a.get("href", "")
         if not href:
@@ -202,20 +196,26 @@ def fetch_joongna(keyword):
         title = text_lines[0]
         rest_text = " ".join(text_lines[1:])
         price = parse_price(rest_text)
-        items.append((pid, "중고나라", title, price, link))
+        img_tag = a.find("img")
+        img_url = img_tag.get("src") if img_tag else None
+        items.append((pid, "중고나라", title, price, link, img_url))
 
     return items
 
 
 def main():
     seen = load_seen()
+    start_time = time.time()
+    cycle = 0
 
-    for cycle in range(4):
+    # 45분 동안 1분 간격으로 연속 실행
+    while time.time() - start_time < 45 * 60:
         fetchers = [
             ("번개장터", fetch_bunjang),
             ("중고나라", fetch_joongna),
         ]
-        if cycle == 0:
+        # 당근마켓은 5분마다(0, 5, 10, 15... 사이클) 조회
+        if cycle % 5 == 0:
             fetchers.append(("당근마켓", fetch_daangn))
 
         for kw in KEYWORDS:
@@ -226,18 +226,22 @@ def main():
                 except Exception as e:
                     print(f"{name} 오류 ({kw}): {e}")
 
-            for pid, platform, title, price, link in all_items:
+            for pid, platform, title, price, link, img_url in all_items:
                 if pid in seen:
                     continue
                 seen.add(pid)
                 if is_valid_item(title, price):
                     price_str = f"{price:,}원" if price is not None else "가격 미기재"
-                    send_discord(platform, title, price_str, link)
+                    send_discord(platform, title, price_str, link, img_url)
 
         save_seen(seen)
+        cycle += 1
 
-        if cycle < 3:
+        # 44분이 지나지 않았으면 60초 대기 후 다음 사이클 실행
+        if time.time() - start_time < 44 * 60:
             time.sleep(60)
+        else:
+            break
 
 
 if __name__ == "__main__":
