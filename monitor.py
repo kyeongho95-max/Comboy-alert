@@ -6,11 +6,16 @@ import requests
 from bs4 import BeautifulSoup
 
 # ================= [사용자 설정 영역] =================
-KEYWORDS = ["현대컴보이", "슈퍼컴보이", "컴보이","핸디겜보이","미니컴보이","겜보이","알라딘보이","재믹스","껨보이"]  # 찾을 키워드
+KEYWORDS = [
+    "현대컴보이", "슈퍼컴보이", "컴보이",
+    "핸디겜보이", "미니컴보이", "겜보이",
+    "알라딘보이", "재믹스", "껨보이",
+]
 EXCLUDE_WORDS = []                              # 제외할 단어 없음
 MIN_PRICE = 0                                   # 최소 가격 (원)
-MAX_PRICE = 500000                              # 최대 가격 (30만 원)
-DAANGN_REGIONS = [""]         # 당근마켓 지역 목록
+MAX_PRICE = 500000                              # 최대 가격 (50만 원)
+# 1분마다 아래 지역을 1개씩 번갈아 검색 (8분이면 전체 1바퀴 완료)
+DAANGN_REGIONS = ["", "서울", "경기", "인천", "부산", "대구", "대전", "청주"]
 # =====================================================
 
 DISCORD_WEBHOOK_URL = os.environ["DISCORD_WEBHOOK_URL"]
@@ -33,7 +38,7 @@ def load_seen():
 
 def save_seen(seen_set):
     with open(SEEN_FILE, "w", encoding="utf-8") as f:
-        json.dump(list(seen_set)[-1500:], f, ensure_ascii=False)
+        json.dump(list(seen_set)[-3000:], f, ensure_ascii=False)
 
 
 def send_discord(platform, title, price_str, link, img_url=None):
@@ -52,8 +57,17 @@ def send_discord(platform, title, price_str, link, img_url=None):
     if img_url and img_url.startswith("http"):
         embed["image"] = {"url": img_url}
 
-    requests.post(DISCORD_WEBHOOK_URL, json={"embeds": [embed]}, timeout=10)
-    time.sleep(0.5)
+    try:
+        res = requests.post(DISCORD_WEBHOOK_URL, json={"embeds": [embed]}, timeout=10)
+        if res.status_code == 429:
+            retry_after = res.json().get("retry_after", 2)
+            time.sleep(retry_after)
+            res = requests.post(DISCORD_WEBHOOK_URL, json={"embeds": [embed]}, timeout=10)
+        time.sleep(0.5)
+        return res.status_code in (200, 204)
+    except Exception as e:
+        print(f"디스코드 전송 오류: {e}")
+        return False
 
 
 def parse_price(text):
@@ -90,7 +104,7 @@ def is_valid_item(title, price):
 
 def fetch_bunjang(keyword):
     url = "https://api.bunjang.co.kr/api/1/find_v2.json"
-    params = {"q": keyword, "order": "date", "page": 0, "n": 20}
+    params = {"q": keyword, "order": "date", "page": 0, "n": 100}
     res = requests.get(url, params=params, headers=HEADERS, timeout=10)
     items = []
 
@@ -111,32 +125,31 @@ def fetch_bunjang(keyword):
     return items
 
 
-def fetch_daangn(keyword):
+def fetch_daangn(keyword, region=""):
     items = []
-    for region in DAANGN_REGIONS:
-        query = f"{region} {keyword}".strip()
-        url = f"https://www.daangn.com/kr/buy-sell/?search={requests.utils.quote(query)}"
-        res = requests.get(url, headers=HEADERS, timeout=10)
+    query = f"{region} {keyword}".strip()
+    url = f"https://www.daangn.com/kr/buy-sell/?search={requests.utils.quote(query)}"
+    res = requests.get(url, headers=HEADERS, timeout=10)
 
-        if res.status_code == 200:
-            res.encoding = "utf-8"
-            soup = BeautifulSoup(res.content, "html.parser")
-            for a in soup.select('a[href*="/kr/buy-sell/"]'):
-                href = a.get("href", "")
-                if not href or "search=" in href:
-                    continue
-                link = f"https://www.daangn.com{href}" if href.startswith("/") else href
-                pid = f"dg_{href.split('?')[0]}"
-                text_lines = [t.strip() for t in a.stripped_strings]
-                if not text_lines:
-                    continue
-                title = text_lines[0]
-                rest_text = " ".join(text_lines[1:])
-                price = parse_price(rest_text)
-                img_tag = a.find("img")
-                img_url = img_tag.get("src") if img_tag else None
-                items.append((pid, "당근마켓", title, price, link, img_url))
-        time.sleep(0.5)
+    if res.status_code == 200:
+        res.encoding = "utf-8"
+        soup = BeautifulSoup(res.content, "html.parser")
+        for a in soup.select('a[href*="/kr/buy-sell/"]'):
+            href = a.get("href", "")
+            if not href or "search=" in href:
+                continue
+            link = f"https://www.daangn.com{href}" if href.startswith("/") else href
+            pid = f"dg_{href.split('?')[0]}"
+            text_lines = [t.strip() for t in a.stripped_strings]
+            if not text_lines:
+                continue
+            title = text_lines[0]
+            rest_text = " ".join(text_lines[1:])
+            price = parse_price(rest_text)
+            img_tag = a.find("img")
+            img_url = img_tag.get("src") if img_tag else None
+            items.append((pid, "당근마켓", title, price, link, img_url))
+    time.sleep(0.5)
     return items
 
 
@@ -165,7 +178,7 @@ def fetch_joongna(keyword):
                 product_list = q.get("state", {}).get("data", {}).get("data", {}).get("items", [])
                 if not isinstance(product_list, list):
                     continue
-                for p in product_list[:20]:
+                for p in product_list:
                     seq = p.get("seq")
                     if not seq:
                         continue
@@ -184,7 +197,7 @@ def fetch_joongna(keyword):
         except Exception:
             pass
 
-    for a in soup.select('a[href*="/product/"]')[:15]:
+    for a in soup.select('a[href*="/product/"]'):
         href = a.get("href", "")
         if not href:
             continue
@@ -208,36 +221,41 @@ def main():
     start_time = time.time()
     cycle = 0
 
-    # 45분 동안 1분 간격으로 연속 실행
     while time.time() - start_time < 45 * 60:
-        fetchers = [
-            ("번개장터", fetch_bunjang),
-            ("중고나라", fetch_joongna),
-        ]
-        # 당근마켓은 5분마다(0, 5, 10, 15... 사이클) 조회
-        if cycle % 5 == 0:
-            fetchers.append(("당근마켓", fetch_daangn))
+        # 이번 사이클에 검색할 당근마켓 지역 1개 선택 (순환)
+        current_region = DAANGN_REGIONS[cycle % len(DAANGN_REGIONS)]
 
         for kw in KEYWORDS:
             all_items = []
-            for name, fetcher in fetchers:
-                try:
-                    all_items.extend(fetcher(kw))
-                except Exception as e:
-                    print(f"{name} 오류 ({kw}): {e}")
+            try:
+                all_items.extend(fetch_bunjang(kw))
+            except Exception as e:
+                print(f"번개장터 오류 ({kw}): {e}")
+
+            try:
+                all_items.extend(fetch_joongna(kw))
+            except Exception as e:
+                print(f"중고나라 오류 ({kw}): {e}")
+
+            try:
+                all_items.extend(fetch_daangn(kw, current_region))
+            except Exception as e:
+                print(f"당근마켓 오류 ({current_region} {kw}): {e}")
 
             for pid, platform, title, price, link, img_url in all_items:
                 if pid in seen:
                     continue
-                seen.add(pid)
                 if is_valid_item(title, price):
                     price_str = f"{price:,}원" if price is not None else "가격 미기재"
-                    send_discord(platform, title, price_str, link, img_url)
+                    # 디스코드 전송이 실제로 성공했을 때만 확인 목록에 추가
+                    if send_discord(platform, title, price_str, link, img_url):
+                        seen.add(pid)
+                else:
+                    seen.add(pid)
 
         save_seen(seen)
         cycle += 1
 
-        # 44분이 지나지 않았으면 60초 대기 후 다음 사이클 실행
         if time.time() - start_time < 44 * 60:
             time.sleep(60)
         else:
